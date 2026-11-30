@@ -12,5 +12,7 @@ val DarkColorScheme = darkColorScheme(
     background = Color(0xFF121212),
     onBackground = Color(0xFFE0E0E0),
     surface = Color(0xFF1E1E1E),
-    onSurface = Color(0xFFE0E0E0)
+    onSurface = Color(0xFFE0E0E0),
+    errorContainer = Color(0xFF322225),
+    onErrorContainer = Color(0xFFFFDAD6)
 )

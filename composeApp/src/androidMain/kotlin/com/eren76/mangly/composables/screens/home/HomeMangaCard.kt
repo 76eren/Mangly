@@ -1,18 +1,25 @@
 package com.eren76.mangly.composables.screens.home
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,8 +58,7 @@ fun HomeMangaCard(
                 onClick = { if (canOpenCard) onClick() else isDeleteDropdownMenuExpanded = true },
                 onLongClick = { isDeleteDropdownMenuExpanded = true }
             ),
-        elevation = CardDefaults.cardElevation(4.dp),
-        border = if (isSourceDisabled) BorderStroke(1.dp, MaterialTheme.colorScheme.error) else null
+        elevation = CardDefaults.cardElevation(4.dp)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             imageContent(Modifier.fillMaxSize())
@@ -83,16 +89,23 @@ fun HomeMangaCard(
             }
 
             if (isSourceDisabled) {
-                Text(
-                    text = "Extension needs updating",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onError,
-                    modifier = Modifier.align(Alignment.TopStart)
-                        .background(MaterialTheme.colorScheme.error)
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Surface(
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.errorContainer
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.Warning, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
+                        Text("Source unavailable", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
 
             Box(modifier = Modifier.align(Alignment.TopEnd)) {

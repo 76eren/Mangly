@@ -109,7 +109,4 @@ abstract class Source(val prefs: IPreferences?) {
      * @param chapterUrl The URL to fetch the manga name from.
      */
     abstract suspend fun getMangaNameFromChapterUrl(chapterUrl: String): String
-
-    abstract suspend fun ggetMangaNameFromChapterUrl(chapterUrl: String): String
-
 }

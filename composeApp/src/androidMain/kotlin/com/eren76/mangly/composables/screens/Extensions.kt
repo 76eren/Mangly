@@ -68,9 +68,9 @@ fun Extensions(
                     item {
                         Text(
                             text = "Disabled extensions",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(16.dp)
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                         )
                     }
                     items(disabledSourceCards, key = { it.metadata.extensionId }) { item ->

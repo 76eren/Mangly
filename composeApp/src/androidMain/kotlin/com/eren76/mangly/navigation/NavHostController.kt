@@ -1,9 +1,19 @@
 package com.eren76.mangly.navigation
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Warning
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -131,11 +141,22 @@ fun NavHostContainer(
                 val url = URLDecoder.decode(encodedUrl, StandardCharsets.UTF_8.toString())
                 val workingSource = extensionMetadataViewModel.selectedWorkingSource
                 if (workingSource == null) {
-                    Text(
-                        text = "Extension needs updating",
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(16.dp)
-                    )
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(24.dp)
+                            .background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(12.dp))
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Outlined.Warning, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(24.dp))
+                        Text("Source unavailable", style = MaterialTheme.typography.titleLarge)
+                        Text("Update the extension to continue. Your saved items are still available.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = { navController.navigate("sources") { launchSingleTop = true } }) {
+                            Text("Manage extensions")
+                        }
+                    }
                 } else {
                     ChaptersList(
                         targetUrl = url,
@@ -170,11 +191,22 @@ fun NavHostContainer(
                 val url = URLDecoder.decode(encodedUrl, StandardCharsets.UTF_8.toString())
                 val workingSource: LoadedSource? = extensionMetadataViewModel.selectedWorkingSource
                 if (workingSource == null) {
-                    Text(
-                        text = "Extension needs updating",
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(16.dp)
-                    )
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(24.dp)
+                            .background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(12.dp))
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Outlined.Warning, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(24.dp))
+                        Text("Source unavailable", style = MaterialTheme.typography.titleLarge)
+                        Text("Update the extension to continue. Your saved items are still available.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = { navController.navigate("sources") { launchSingleTop = true } }) {
+                            Text("Manage extensions")
+                        }
+                    }
                 } else {
                     Read(
                         targetUrl = url,

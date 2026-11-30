@@ -3,10 +3,23 @@ package com.eren76.mangly.composables.screens.read
 import android.content.Context
 import android.util.Log
 import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Warning
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,11 +51,11 @@ import com.eren76.mangly.viewmodels.DownloadsViewModel
 import com.eren76.mangly.viewmodels.HistoryViewModel
 import com.eren76.manglyextension.plugins.LoadedSource
 import com.eren76.manglyextension.plugins.Source
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.util.UUID
 
 @Composable
 fun Read(
@@ -248,11 +261,26 @@ fun Read(
     if (isLoading) {
         ReadLoadingSkeleton()
     } else if (chapterImageError != null) {
-        Text(
-            text = chapterImageError.orEmpty(),
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(16.dp)
-        )
+        var showChapterErrorDetails by remember(url, source) { mutableStateOf(false) }
+        Column(
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)
+                .background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(12.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(Icons.Outlined.Warning, contentDescription = null,
+                tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(24.dp))
+            Text("Couldn't load this chapter", style = MaterialTheme.typography.titleLarge)
+            Text("Go back and try opening it again. If it keeps failing, check the source's extension.", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = { showChapterErrorDetails = !showChapterErrorDetails }, contentPadding = PaddingValues(0.dp)) {
+                Text(if (showChapterErrorDetails) "Hide error details" else "Show error details")
+            }
+            if (showChapterErrorDetails) {
+                Text(chapterImageError.orEmpty(), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     } else if (canRender) {
         readerMode.Content(
             pages = pages,
