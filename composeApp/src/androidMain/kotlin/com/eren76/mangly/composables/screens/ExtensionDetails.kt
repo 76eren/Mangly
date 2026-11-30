@@ -3,6 +3,7 @@ package com.eren76.mangly.composables.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.SharedPreferences
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -259,6 +260,7 @@ private fun PreferenceSwitch(
     notifyChanged: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val key = setting.key
     var checked by remember(key, version) { mutableStateOf(prefs.getBoolean(key, false)) }
 
@@ -278,19 +280,21 @@ private fun PreferenceSwitch(
                 val disables = setting.disables ?: emptyList()
                 val enables = setting.enables ?: emptyList()
 
+                if (!newValue && disables.isNotEmpty() && disables.none { prefs.getBoolean(it, false) }) {
+                    Toast.makeText(
+                        context,
+                        "At least one option must stay enabled.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@Switch
+                }
+
                 if (newValue) {
                     for (disableKey in disables) {
                         prefs.setBoolean(disableKey, false)
                     }
                     for (enableKey in enables) {
                         prefs.setBoolean(enableKey, true)
-                    }
-                } else {
-                    for (enableKey in enables) {
-                        prefs.setBoolean(enableKey, false)
-                    }
-                    for (disableKey in disables) {
-                        prefs.setBoolean(disableKey, true)
                     }
                 }
 
