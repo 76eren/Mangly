@@ -20,9 +20,9 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
-import com.eren76.mangly.composables.screens.ExtensionDetails
 import com.eren76.mangly.composables.screens.Extensions
 import com.eren76.mangly.composables.screens.chapterslist.ChaptersList
+import com.eren76.mangly.composables.screens.extensiondetails.ExtensionDetails
 import com.eren76.mangly.composables.screens.history.HistoryManagement
 import com.eren76.mangly.composables.screens.home.Home
 import com.eren76.mangly.composables.screens.read.Read
