@@ -114,10 +114,14 @@ fun NavHostContainer(
             composable("extensionDetails/{id}") { backStackEntry ->
                 val sourceId = backStackEntry.arguments?.getString("id")
                 extensionsViewModel.selectCardBySource(sourceId ?: "")
+
+
                 extensionsViewModel.selectedCardData?.let {
+                    val targetApiversion: Int? = it.metadata.targetApiVersion
                     ExtensionDetails(
                         cardData = it,
-                        loadedSource = extensionMetadataViewModel.getWorkingSourceById(it.metadata.extensionId)
+                        loadedSource = extensionMetadataViewModel.getWorkingSourceById(it.metadata.extensionId),
+                        extensionTargetApiVersion = targetApiversion,
                     )
                 }
             }

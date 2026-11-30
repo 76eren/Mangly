@@ -37,7 +37,7 @@ import com.eren76.manglyextension.plugins.Source
 
 
 @Composable
-fun ExtensionDetails(cardData: CardData, loadedSource: LoadedSource?) {
+fun ExtensionDetails(cardData: CardData, loadedSource: LoadedSource?, extensionTargetApiVersion: Int?) {
     Scaffold(
         topBar = { TopBarDeleteExtensionFromExtensionDetails(cardData.metadata) }
     ) { paddingValues ->
@@ -80,8 +80,29 @@ fun ExtensionDetails(cardData: CardData, loadedSource: LoadedSource?) {
             )
 
             if (loadedSource == null) {
+                val compatibilityErrorMessage: String = when {
+                    extensionTargetApiVersion == null ->
+                        "This extension could not be loaded and does not report a target API version. " +
+                            "Update the extension or contact its developer for help."
+
+                    extensionTargetApiVersion < Source.API_VERSION ->
+                        "This extension targets an older Mangly API version than this app supports. " +
+                            "Update the extension to a compatible version."
+
+                    extensionTargetApiVersion > Source.API_VERSION ->
+                        "This extension targets a newer Mangly API version but could not be loaded. " +
+                            "Check for an app update. If it still fails, contact the extension developer."
+
+                    else ->
+                        "This extension reports the same API version as this app but could not be loaded. " +
+                            "Required source functions may be missing or incompatible, or initialization may have failed. " +
+                            "Contact the extension developer for a fix."
+                }
                 Text(
-                    text = "Extension needs updating",
+                    text = "$compatibilityErrorMessage\n\n" +
+                        "Extension target API version: ${extensionTargetApiVersion ?: "Not reported"}\n" +
+                        "App API version: ${Source.API_VERSION}",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(16.dp)
                 )

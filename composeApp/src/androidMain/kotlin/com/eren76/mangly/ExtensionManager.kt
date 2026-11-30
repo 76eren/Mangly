@@ -47,7 +47,7 @@ class ExtensionManager @Inject constructor(
         val jsonBytes = zipContents["meta/plugin.json"]
             ?: throw IllegalArgumentException("Missing meta/plugin.json")
 
-        val metadata =
+        val metadata: PluginMetadata =
             Gson().fromJson(jsonBytes.toString(Charsets.UTF_8), PluginMetadata::class.java)
                 ?: throw IllegalArgumentException("Invalid meta/plugin.json")
 
@@ -64,7 +64,7 @@ class ExtensionManager @Inject constructor(
             ?: throw IllegalArgumentException("Missing dex/classes.dex")
 
         val source: Source? = try {
-            loadPluginSource(metadata.entryClass, dex, context)
+            loadPluginSource(metadata.entryClass, dex, context, metadata.targetApiVersion)
         } catch (error: Exception) {
             if (installedExtensionId == null) throw IllegalArgumentException(
                 "Unable to load extension",
@@ -93,7 +93,8 @@ class ExtensionManager @Inject constructor(
                 icon = bitmapPainter,
                 dexFile = dex,
                 extensionId = extensionId,
-                canSourceBeLoaded = false
+                canSourceBeLoaded = false, // false because validation happens after creation of the ExtensionMetadata object
+                targetApiVersion = metadata.targetApiVersion
             ),
             source
         )
@@ -104,35 +105,38 @@ class ExtensionManager @Inject constructor(
         return result
     }
 
+    // Validates a source but also replaces canSourceBeLoaded with the correct value
     internal fun validateSource(
         metadata: ExtensionMetadata,
         candidate: Source?
     ): ExtensionLoadResult {
-        val source = candidate?.takeIf { determineCanSourceBeLoaded(it) }
+        val source = candidate?.takeIf { determineCanSourceBeLoaded(it, metadata.targetApiVersion) }
         val validatedMetadata: ExtensionMetadata = metadata.copy(canSourceBeLoaded = source != null)
         return ExtensionLoadResult(
             validatedMetadata,
             source?.let { LoadedSource(validatedMetadata, it) })
     }
 
-    fun determineCanSourceBeLoaded(source: Source): Boolean {
+    fun determineCanSourceBeLoaded(source: Source, targetApiVersion: Int? = null): Boolean {
         return try {
-            val methods = source.javaClass.methods
-            val implementsRequiredMethods = Source::class.java.methods
-                .filter { Modifier.isAbstract(it.modifiers) }.all { required ->
-                    methods.any { implementation ->
-                        implementation.name == required.name &&
-                                implementation.parameterTypes.contentEquals(required.parameterTypes) &&
-                                !Modifier.isAbstract(implementation.modifiers) &&
-                                required.returnType.isAssignableFrom(implementation.returnType)
-                    }
+            val extensionMethods = source.javaClass.methods
+            val requiredMethods = Source::class.java.methods.filter { Modifier.isAbstract(it.modifiers) }
+
+            val implementsRequiredMethods: Boolean = requiredMethods.all { required ->
+                extensionMethods.any { implementation ->
+                    implementation.name == required.name &&
+                        implementation.parameterTypes.contentEquals(required.parameterTypes) &&
+                        !Modifier.isAbstract(implementation.modifiers) &&
+                        required.returnType.isAssignableFrom(implementation.returnType)
                 }
-            // The app's inherited getter does not declare the extension's API version.
-            val versionGetter = source.javaClass.getMethod("getApiVersion")
-            implementsRequiredMethods && (versionGetter.declaringClass == Source::class.java ||
-                    source.apiVersion >= Source.API_VERSION)
-        } catch (_: ReflectiveOperationException) {
-            false
+            }
+            if (targetApiVersion == null) {
+                // Case 1: No targetApiVersion in plugin.json, so check the app's required methods.
+                implementsRequiredMethods
+            } else {
+                // Case 2: The declared target must also meet the app's minimum API version.
+                implementsRequiredMethods && targetApiVersion >= Source.API_VERSION
+            }
         } catch (_: LinkageError) {
             false
         }
@@ -141,7 +145,12 @@ class ExtensionManager @Inject constructor(
     /**
      * Loads and instantiates the plugin Source from the .zip
      */
-    private fun loadPluginSource(entryClass: String, dex: ByteArray, context: Context): Source {
+    private fun loadPluginSource(
+        entryClass: String,
+        dex: ByteArray,
+        context: Context,
+        targetApiVersion: Int?
+    ): Source {
         val dexFile = File.createTempFile("plugin", ".dex", context.codeCacheDir)
 
         dexFile.writeBytes(dex)
@@ -165,7 +174,7 @@ class ExtensionManager @Inject constructor(
         val sourceWithoutPrefs = clazz.getDeclaredConstructor(IPreferences::class.java)
             .newInstance(null) as Source
 
-        if (!determineCanSourceBeLoaded(sourceWithoutPrefs)) {
+        if (!determineCanSourceBeLoaded(sourceWithoutPrefs, targetApiVersion)) {
             return sourceWithoutPrefs
         }
 
