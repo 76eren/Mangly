@@ -4,16 +4,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,6 +28,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import com.eren76.mangly.composables.shared.collection.CollectionGrid
+import com.eren76.mangly.composables.shared.collection.PageInfo
 import com.eren76.mangly.viewmodels.FeaturedUiState
 import com.eren76.mangly.viewmodels.FeaturedViewModel
 import com.eren76.manglyextension.plugins.LoadedSource
@@ -46,6 +48,12 @@ fun Featured(
     val uiState: FeaturedUiState = viewModel.uiState
     val sections: Map<String, List<Source.FeaturedResult>> = uiState.sections.orEmpty()
     val items: List<Source.FeaturedResult> = uiState.selectedItems
+
+    val paginationState: FeaturedPaginationState = rememberFeaturedPaginationState(
+        items = items,
+        selectedSection = uiState.selectedSection
+    )
+    val pageInfo: PageInfo? = paginationState.pageInfo
 
     Column(
         modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
@@ -73,7 +81,21 @@ fun Featured(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            if (pageInfo != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text(
+                        text = "${pageInfo.currentPage} / ${pageInfo.totalPages}",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                    )
+                }
+            }
             if (sections.size > 1) {
+                Spacer(modifier = Modifier.width(6.dp))
                 FeaturedSectionFilter(
                     sections = sections,
                     selectedSection = uiState.selectedSection,
@@ -108,22 +130,16 @@ fun Featured(
                 message = "This section doesn't have any featured items yet."
             )
             else -> key(uiState.selectedSection) {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(160.dp),
-                    contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    itemsIndexed(
-                        items = items,
-                        key = { index: Int, item: Source.FeaturedResult -> "${item.url}-$index" }
-                    ) { _: Int, item: Source.FeaturedResult ->
-                        FeaturedCard(
-                            item = item,
-                            onClick = { onItemClick(item) }
-                        )
-                    }
+                CollectionGrid(
+                    items = paginationState.indexedItems,
+                    state = paginationState.collectionState,
+                    itemKey = { item: IndexedValue<Source.FeaturedResult> -> "${item.value.url}-${item.index}" },
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                ) { item: IndexedValue<Source.FeaturedResult> ->
+                    FeaturedCard(
+                        item = item.value,
+                        onClick = { onItemClick(item.value) }
+                    )
                 }
             }
         }
