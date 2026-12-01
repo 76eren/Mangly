@@ -4,7 +4,7 @@ abstract class Source(val prefs: IPreferences?) {
     val preferences: IPreferences? = prefs
 
     companion object {
-        const val API_VERSION: Int = 1
+        const val API_VERSION: Int = 2
     }
 
     /**
@@ -109,4 +109,19 @@ abstract class Source(val prefs: IPreferences?) {
      * @param chapterUrl The URL to fetch the manga name from.
      */
     abstract suspend fun getMangaNameFromChapterUrl(chapterUrl: String): String
+
+    data class FeaturedResult(
+        val title: String,
+        val imageUrl: String,
+        val url: String, // we assume that the url you press from the featured page is the same url you get when you use the search function
+        val headers: List<Header>
+    )
+    /**
+     * Gets the featured page.
+     * The page can have different sections, such as "Popular", "New Releases", etc. Each section will have a list of items.
+     * @return A map where the key is the section name and the value is a list of featured results for that section.
+     * Null can be returned if the extension does not support a featured page,
+     *      in which case the app can distinguish between failing to fetch any resources and the extension not supporting a featured page.
+     */
+    abstract suspend fun getFeaturedPage(): Map<String, List<FeaturedResult>>?
 }

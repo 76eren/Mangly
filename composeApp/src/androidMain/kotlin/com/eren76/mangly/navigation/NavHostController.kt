@@ -18,11 +18,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import com.eren76.mangly.composables.screens.Extensions
 import com.eren76.mangly.composables.screens.chapterslist.ChaptersList
 import com.eren76.mangly.composables.screens.extensiondetails.ExtensionDetails
+import com.eren76.mangly.composables.screens.featured.Featured
 import com.eren76.mangly.composables.screens.history.HistoryManagement
 import com.eren76.mangly.composables.screens.home.Home
 import com.eren76.mangly.composables.screens.read.Read
@@ -37,6 +39,7 @@ import com.eren76.mangly.viewmodels.FavoritesViewModel
 import com.eren76.mangly.viewmodels.HistoryViewModel
 import com.eren76.mangly.viewmodels.SearchViewModel
 import com.eren76.manglyextension.plugins.LoadedSource
+import com.eren76.manglyextension.plugins.Source
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 
@@ -132,6 +135,11 @@ fun NavHostContainer(
                         cardData = it,
                         loadedSource = extensionMetadataViewModel.getWorkingSourceById(it.metadata.extensionId),
                         extensionTargetApiVersion = targetApiversion,
+                        onOpenFeatured = {
+                            navController.navigate("featured/${it.metadata.extensionId}") {
+                                launchSingleTop = true
+                            }
+                        },
                     )
                 }
             }
@@ -240,7 +248,28 @@ fun NavHostContainer(
                     navHostController = navController,
                     extensionMetaDataViewModel = extensionMetadataViewModel
                 )
-
             }
+
+            composable("featured/{extensionId}") { backStackEntry: NavBackStackEntry ->
+                searchViewModel.clearSearchResults()
+                chaptersListViewModel.clear()
+
+                val source: LoadedSource? = backStackEntry.arguments?.getString("extensionId")
+                    ?.let { extensionId: String -> extensionMetadataViewModel.getWorkingSourceById(extensionId) }
+                if (source != null) {
+                    Featured(
+                        loadedSource = source,
+                        onItemClick = { item: Source.FeaturedResult ->
+                            navigateToManga(
+                                mangaUrl = item.url,
+                                extensionId = source.metadata.extensionId,
+                                extensionMetadataViewModel = extensionMetadataViewModel,
+                                navController = navController
+                            )
+                        }
+                    )
+                }
+            }
+
         })
 }
