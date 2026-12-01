@@ -28,7 +28,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import com.eren76.mangly.composables.screens.search.SearchResultCard
 import com.eren76.mangly.viewmodels.FeaturedUiState
 import com.eren76.mangly.viewmodels.FeaturedViewModel
 import com.eren76.manglyextension.plugins.LoadedSource
@@ -120,14 +119,8 @@ fun Featured(
                         items = items,
                         key = { index: Int, item: Source.FeaturedResult -> "${item.url}-$index" }
                     ) { _: Int, item: Source.FeaturedResult ->
-                        // This might actually be problematic long term
-                        SearchResultCard(
-                            searchResult = Source.SearchResult(
-                                title = item.title,
-                                imageUrl = item.imageUrl,
-                                url = item.url,
-                                headers = item.headers
-                            ),
+                        FeaturedCard(
+                            item = item,
                             onClick = { onItemClick(item) }
                         )
                     }
