@@ -10,8 +10,10 @@ import androidx.core.graphics.createBitmap
 import com.caverock.androidsvg.SVG
 import com.eren76.mangly.rooms.dao.ExtensionDao
 import com.eren76.mangly.rooms.entities.ExtensionEntity
+import com.eren76.manglyextension.plugins.ExtensionLoadResult
 import com.eren76.manglyextension.plugins.ExtensionMetadata
 import com.eren76.manglyextension.plugins.IPreferences
+import com.eren76.manglyextension.plugins.LoadedSource
 import com.eren76.manglyextension.plugins.PluginMetadata
 import com.eren76.manglyextension.plugins.PreferenceImplementation
 import com.eren76.manglyextension.plugins.Source
@@ -20,6 +22,7 @@ import dalvik.system.DexClassLoader
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.lang.reflect.Modifier
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -28,16 +31,23 @@ import javax.inject.Inject
 class ExtensionManager @Inject constructor(
     private val extensionDao: ExtensionDao
 ) {
-    /**
-     * Reads just the metadata out of a plugin .zip file (as a bytearray).
-     */
-    fun extractExtensionMetadata(zipBytes: ByteArray, context: Context): ExtensionMetadata {
+    fun extractExtensionMetadata(
+        zipBytes: ByteArray,
+        context: Context,
+        installedExtensionId: UUID? = null
+    ): ExtensionMetadata = loadExtension(zipBytes, context, installedExtensionId).metadata
+
+    fun loadExtension(
+        zipBytes: ByteArray,
+        context: Context,
+        installedExtensionId: UUID? = null
+    ): ExtensionLoadResult {
         val zipContents = readZip(zipBytes)
 
         val jsonBytes = zipContents["meta/plugin.json"]
             ?: throw IllegalArgumentException("Missing meta/plugin.json")
 
-        val metadata =
+        val metadata: PluginMetadata =
             Gson().fromJson(jsonBytes.toString(Charsets.UTF_8), PluginMetadata::class.java)
                 ?: throw IllegalArgumentException("Invalid meta/plugin.json")
 
@@ -53,23 +63,94 @@ class ExtensionManager @Inject constructor(
         val dex = zipContents["dex/classes.dex"]
             ?: throw IllegalArgumentException("Missing dex/classes.dex")
 
-        val source = loadPluginSource(metadata.entryClass, dex, context)
-        require(source.getExtensionName().isNotBlank()) { "Extension name is blank" }
+        val source: Source? = try {
+            loadPluginSource(metadata.entryClass, dex, context, metadata.targetApiVersion)
+        } catch (error: Exception) {
+            if (installedExtensionId == null) throw IllegalArgumentException(
+                "Unable to load extension",
+                error
+            )
+            null
+        } catch (error: LinkageError) {
+            if (installedExtensionId == null) throw IllegalArgumentException(
+                "Extension needs updating",
+                error
+            )
+            null
+        }
+        val extensionId = installedExtensionId?.toString() ?: try {
+            requireNotNull(source).getExtensionId()
+        } catch (error: LinkageError) {
+            throw IllegalArgumentException("Extension ID is unavailable", error)
+        }
+        UUID.fromString(extensionId)
 
-        return ExtensionMetadata(
-            entryClass = metadata.entryClass,
-            name = metadata.name,
-            version = metadata.version,
-            icon = bitmapPainter,
-            dexFile = dex,
-            source = source
+        val result: ExtensionLoadResult = validateSource(
+            ExtensionMetadata(
+                entryClass = metadata.entryClass,
+                name = metadata.name,
+                version = metadata.version,
+                icon = bitmapPainter,
+                dexFile = dex,
+                extensionId = extensionId,
+                canSourceBeLoaded = false, // false because validation happens after creation of the ExtensionMetadata object
+                targetApiVersion = metadata.targetApiVersion
+            ),
+            source
         )
+        result.loadedSource?.let {
+            require(it.source.getExtensionName().isNotBlank()) { "Extension name is blank" }
+        }
+
+        return result
+    }
+
+    // Validates a source but also replaces canSourceBeLoaded with the correct value
+    internal fun validateSource(
+        metadata: ExtensionMetadata,
+        candidate: Source?
+    ): ExtensionLoadResult {
+        val source = candidate?.takeIf { determineCanSourceBeLoaded(it, metadata.targetApiVersion) }
+        val validatedMetadata: ExtensionMetadata = metadata.copy(canSourceBeLoaded = source != null)
+        return ExtensionLoadResult(
+            validatedMetadata,
+            source?.let { LoadedSource(validatedMetadata, it) })
+    }
+
+    fun determineCanSourceBeLoaded(source: Source, targetApiVersion: Int? = null): Boolean {
+        return try {
+            val extensionMethods = source.javaClass.methods
+            val requiredMethods = Source::class.java.methods.filter { Modifier.isAbstract(it.modifiers) }
+
+            val implementsRequiredMethods: Boolean = requiredMethods.all { required ->
+                extensionMethods.any { implementation ->
+                    implementation.name == required.name &&
+                        implementation.parameterTypes.contentEquals(required.parameterTypes) &&
+                        !Modifier.isAbstract(implementation.modifiers) &&
+                        required.returnType.isAssignableFrom(implementation.returnType)
+                }
+            }
+            if (targetApiVersion == null) {
+                // Case 1: No targetApiVersion in plugin.json, so check the app's required methods.
+                implementsRequiredMethods
+            } else {
+                // Case 2: The declared target must also meet the app's minimum API version.
+                implementsRequiredMethods && targetApiVersion >= Source.API_VERSION
+            }
+        } catch (_: LinkageError) {
+            false
+        }
     }
 
     /**
      * Loads and instantiates the plugin Source from the .zip
      */
-    private fun loadPluginSource(entryClass: String, dex: ByteArray, context: Context): Source {
+    private fun loadPluginSource(
+        entryClass: String,
+        dex: ByteArray,
+        context: Context,
+        targetApiVersion: Int?
+    ): Source {
         val dexFile = File.createTempFile("plugin", ".dex", context.codeCacheDir)
 
         dexFile.writeBytes(dex)
@@ -92,6 +173,10 @@ class ExtensionManager @Inject constructor(
         // To fix this we first create an instance of Source with null preferences to get the extensionId,
         val sourceWithoutPrefs = clazz.getDeclaredConstructor(IPreferences::class.java)
             .newInstance(null) as Source
+
+        if (!determineCanSourceBeLoaded(sourceWithoutPrefs, targetApiVersion)) {
+            return sourceWithoutPrefs
+        }
 
         val settingsKey: String = sourceWithoutPrefs.getExtensionId()
         require(settingsKey.isNotBlank()) { "Extension ID is blank" }
@@ -116,31 +201,15 @@ class ExtensionManager @Inject constructor(
      * Gets the database entry for a given ExtensionMetadata.
      */
     suspend fun getDatabaseEntryByMetadata(
-        currentMetadata: ExtensionMetadata,
-        context: Context
+        currentMetadata: ExtensionMetadata
     ): ExtensionEntity {
-
-        val allEntries: List<ExtensionEntity> = extensionDao.getAll()
-        for (entry in allEntries) {
-            val targetMetaData: ExtensionMetadata =
-                extractExtensionMetadata(File(entry.filePath).readBytes(), context)
-
-            if (
-                targetMetaData.entryClass == currentMetadata.entryClass && targetMetaData.dexFile.contentEquals(
-                    currentMetadata.dexFile
-                )
-            ) {
-                return entry
-            }
-        }
-
-        throw IllegalArgumentException("No matching database entry found for metadata: ${currentMetadata.name}")
+        return extensionDao.getById(UUID.fromString(currentMetadata.extensionId))
+            ?: throw IllegalArgumentException("No matching database entry found for metadata: ${currentMetadata.name}")
     }
 
     /**
      * Helper methods
      */
-
     private fun readZip(zipBytes: ByteArray): Map<String, ByteArray> {
         val zipMap = mutableMapOf<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->

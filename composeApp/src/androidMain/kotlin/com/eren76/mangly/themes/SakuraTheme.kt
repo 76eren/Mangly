@@ -12,5 +12,7 @@ val SakuraColorScheme = lightColorScheme(
     background = Color(0xFFFFF1F3),
     onBackground = Color(0xFF3D3D3D),
     surface = Color(0xFFFFF1F3),
-    onSurface = Color(0xFF3D3D3D)
+    onSurface = Color(0xFF3D3D3D),
+    errorContainer = Color(0xFFF8E3E3),
+    onErrorContainer = Color(0xFF7F3434)
 )

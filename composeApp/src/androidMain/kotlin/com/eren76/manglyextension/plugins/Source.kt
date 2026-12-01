@@ -3,6 +3,10 @@ package com.eren76.manglyextension.plugins
 abstract class Source(val prefs: IPreferences?) {
     val preferences: IPreferences? = prefs
 
+    companion object {
+        const val API_VERSION: Int = 1
+    }
+
     /**
      * Gets the ID  for the extension.
      * Returns a UUID as a String
@@ -105,5 +109,4 @@ abstract class Source(val prefs: IPreferences?) {
      * @param chapterUrl The URL to fetch the manga name from.
      */
     abstract suspend fun getMangaNameFromChapterUrl(chapterUrl: String): String
-
 }

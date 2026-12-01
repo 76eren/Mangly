@@ -12,5 +12,7 @@ val LightColorScheme = lightColorScheme(
     background = Color(0xFFFFFFFF),
     onBackground = Color(0xFF000000),
     surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF000000)
+    onSurface = Color(0xFF000000),
+    errorContainer = Color(0xFFFBECEA),
+    onErrorContainer = Color(0xFF7F3434)
 )
