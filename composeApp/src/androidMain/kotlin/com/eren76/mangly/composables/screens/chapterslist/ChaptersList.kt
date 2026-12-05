@@ -3,27 +3,20 @@ package com.eren76.mangly.composables.screens.chapterslist
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Warning
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.eren76.mangly.Constants
+import com.eren76.mangly.composables.shared.cards.ErrorCard
 import com.eren76.mangly.composables.shared.dialogs.BatteryOptimizationPromptDialog
 import com.eren76.mangly.downloads.models.DownloadChapterQueueRequest
 import com.eren76.mangly.permissions.BatteryOptimizationPermissionHandling
@@ -251,25 +245,13 @@ fun ChaptersList(
             }
 
             loadError?.let { error ->
-                var showChapterListErrorDetails by remember(targetUrl, source) { mutableStateOf(false) }
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp)
-                        .background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(12.dp))
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(Icons.Outlined.Warning, contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(24.dp))
-                    Text("Couldn't load chapters", style = MaterialTheme.typography.titleLarge)
-                    Text("This source couldn't return its chapters. Check the extension and try again.", style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(onClick = { showChapterListErrorDetails = !showChapterListErrorDetails }, contentPadding = PaddingValues(0.dp)) {
-                        Text(if (showChapterListErrorDetails) "Hide error details" else "Show error details")
-                    }
-                    if (showChapterListErrorDetails) {
-                        Text(error, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                key(targetUrl, source) {
+                    ErrorCard(
+                        title = "Couldn't load chapters",
+                        message = "This source couldn't return its chapters. Check the extension and try again.",
+                        details = error,
+                        modifier = Modifier.fillMaxWidth().padding(16.dp)
+                    )
                 }
             }
 
