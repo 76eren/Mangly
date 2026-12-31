@@ -5,29 +5,14 @@ import androidx.compose.ui.Modifier
 import com.eren76.mangly.composables.screens.readviewer.paged.PagedReaderMode
 import com.eren76.mangly.composables.screens.readviewer.webtoon.WebtoonReaderMode
 import com.eren76.mangly.viewmodels.ChaptersListViewModel
-import com.eren76.manglyextension.plugins.Source
 
-sealed interface ReaderPageState {
-    data object Loading : ReaderPageState
-    data class Success(val bytes: ByteArray) : ReaderPageState
-    data class Error(val throwable: Throwable? = null) : ReaderPageState
-}
-
-data class ReaderPage(
-    val index: Int,
-    val url: String,
-    val state: ReaderPageState = ReaderPageState.Loading,
-)
-
-interface ReaderMode {
+internal interface ReaderMode {
     val name: String
 
     @Composable
     fun Content(
-        pages: List<ReaderPage>,
-        headers: List<Source.Header>,
+        loader: ReaderImageLoader,
         modifier: Modifier,
-        onRetryPage: (Int) -> Unit,
         onPreviousChapter: () -> Unit,
         onNextChapter: () -> Unit,
         chaptersListViewModel: ChaptersListViewModel
@@ -60,7 +45,7 @@ fun getReaderModeTypeFromPref(value: String?): ReaderModeType {
     }
 }
 
-fun createReaderMode(type: ReaderModeType): ReaderMode {
+internal fun createReaderMode(type: ReaderModeType): ReaderMode {
     return when (type) {
         ReaderModeType.WEBTOON -> WebtoonReaderMode
         ReaderModeType.PAGED,

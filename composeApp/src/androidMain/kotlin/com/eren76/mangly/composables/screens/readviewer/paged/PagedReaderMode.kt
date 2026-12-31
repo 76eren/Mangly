@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
@@ -31,19 +32,20 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.eren76.mangly.Constants
+import com.eren76.mangly.composables.screens.readviewer.PreloadPolicy
+import com.eren76.mangly.composables.screens.readviewer.ReaderImageLoader
+import com.eren76.mangly.composables.screens.readviewer.ReaderImageMenu
 import com.eren76.mangly.composables.screens.readviewer.ReaderMode
 import com.eren76.mangly.composables.screens.readviewer.ReaderModePrefs
 import com.eren76.mangly.composables.screens.readviewer.ReaderModeType
 import com.eren76.mangly.composables.screens.readviewer.ReaderPage
-import com.eren76.mangly.composables.screens.readviewer.ReaderPageState
-import com.eren76.mangly.composables.shared.read.LongPressImageMenu
+import com.eren76.mangly.composables.screens.readviewer.rememberReaderPreloader
 import com.eren76.mangly.composables.shared.read.ReadBottomControls
 import com.eren76.mangly.composables.shared.read.ReadTopControls
 import com.eren76.mangly.composables.shared.read.readerGestures
 import com.eren76.mangly.viewmodels.ChaptersListViewModel
-import com.eren76.manglyextension.plugins.Source
-import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
+import kotlinx.coroutines.launch
 
 private const val CHAPTER_NAVIGATION_PAGE_COUNT = 1
 private const val PAGE_SNAP_DURATION_MILLIS = 220
@@ -52,7 +54,9 @@ private val PAGE_SNAP_ANIMATION_SPEC: FiniteAnimationSpec<Float> = tween(
     easing = FastOutSlowInEasing
 )
 
-class PagedReaderMode(
+private val PAGED_PRELOAD = PreloadPolicy(ahead = 4, maxAhead = 12, behind = 2, decodeAhead = 2)
+
+internal class PagedReaderMode(
     modeType: ReaderModeType
 ) : ReaderMode {
     private val isReverse: Boolean = (modeType == ReaderModeType.REVERSE_PAGED)
@@ -62,14 +66,14 @@ class PagedReaderMode(
     @OptIn(ExperimentalFoundationApi::class)
     @Composable
     override fun Content(
-        pages: List<ReaderPage>,
-        headers: List<Source.Header>,
+        loader: ReaderImageLoader,
         modifier: Modifier,
-        onRetryPage: (Int) -> Unit,
         onPreviousChapter: () -> Unit,
         onNextChapter: () -> Unit,
         chaptersListViewModel: ChaptersListViewModel
     ) {
+        val preloader = rememberReaderPreloader(loader, PAGED_PRELOAD)
+        val pages = preloader.pages
         val context = LocalContext.current
         val coroutineScope = rememberCoroutineScope()
 
@@ -87,8 +91,7 @@ class PagedReaderMode(
             initialPage = 0,
             pageCount = { pageCount }
         )
-        val pageUrls: List<String> = pages.map(ReaderPage::url)
-        val zoomStates: List<PagedZoomState> = remember(pageUrls) {
+        val zoomStates: List<PagedZoomState> = remember(loader) {
             List(pages.size) { PagedZoomState() }
         }
         val currentZoomState: PagedZoomState? = zoomStates.getOrNull(pagerState.currentPage)
@@ -104,6 +107,10 @@ class PagedReaderMode(
         fun navigateToPage(targetPage: Int) {
             if (targetPage !in 0 until pageCount) return
             if (!pageNavigationEnabled) return
+            if ((targetPage - pagerState.currentPage).absoluteValue > 1) {
+                pagerState.requestScrollToPage(targetPage)
+                return
+            }
 
             coroutineScope.launch {
                 pagerState.animateScrollToPage(
@@ -113,8 +120,10 @@ class PagedReaderMode(
             }
         }
 
-        LaunchedEffect(pageUrls) {
+        LaunchedEffect(preloader) {
             pagerState.scrollToPage(0)
+            snapshotFlow { pagerState.currentPage.coerceAtMost(pages.lastIndex) }
+                .collect { preloader.show(it..it) }
         }
 
         LaunchedEffect(pagerState.settledPage, zoomStates) {
@@ -164,11 +173,12 @@ class PagedReaderMode(
             ) { pageIndex: Int ->
                 PagedReaderPage(
                     pageIndex = pageIndex,
+                    loader = loader,
                     pages = pages,
                     zoomState = zoomStates.getOrNull(pageIndex),
                     pagerState = pagerState,
                     reverseLayout = isReverse,
-                    onRetryPage = onRetryPage,
+                    onRetryPage = preloader::retry,
                     onPreviousChapter = onPreviousChapter,
                     onNextChapter = onNextChapter,
                     chaptersListViewModel = chaptersListViewModel
@@ -202,14 +212,7 @@ class PagedReaderMode(
             }
 
             if (showLongPressMenu && pagerState.currentPage in pages.indices) {
-                val selectedPage = pages[pagerState.currentPage]
-                val bytes = (selectedPage.state as? ReaderPageState.Success)?.bytes
-                if (bytes != null) {
-                    LongPressImageMenu(
-                        imageBytes = bytes,
-                        onDismiss = { showLongPressMenu = false }
-                    )
-                }
+                ReaderImageMenu(loader, pages[pagerState.currentPage]) { showLongPressMenu = false }
             }
         }
     }
@@ -218,6 +221,7 @@ class PagedReaderMode(
 @Composable
 private fun PagedReaderPage(
     pageIndex: Int,
+    loader: ReaderImageLoader,
     pages: List<ReaderPage>,
     zoomState: PagedZoomState?,
     pagerState: PagerState,
@@ -238,9 +242,8 @@ private fun PagedReaderPage(
     ) {
         if (pageIndex in pages.indices && zoomState != null) {
             PagedImage(
+                loader = loader,
                 page = pages[pageIndex],
-                index = pageIndex,
-                totalImages = pages.size,
                 zoomState = zoomState,
                 onRetry = { onRetryPage(pageIndex) }
             )

@@ -2,10 +2,10 @@ package com.eren76.mangly.composables.shared.read
 
 import android.content.ContentValues
 import android.content.Context
-import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -35,23 +35,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.eren76.mangly.composables.shared.image.ImageLoadingErrorComposable
 import com.eren76.mangly.permissions.rememberStoragePermissionHandler
+import java.io.File
+import java.io.OutputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 
 @Composable
-fun LongPressImageMenu(
-    imageBytes: ByteArray,
+internal fun LongPressImageMenu(
+    bitmap: ImageBitmap,
+    mimeType: String,
+    writeOriginal: suspend (OutputStream) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -59,13 +61,11 @@ fun LongPressImageMenu(
 
     var isSaving by remember { mutableStateOf(false) }
     var saveResult by remember { mutableStateOf<String?>(null) }
-    var isImageLoading by remember(imageBytes) { mutableStateOf(true) }
-    var hasImageLoaded by remember(imageBytes) { mutableStateOf(false) }
 
     val storagePermission = rememberStoragePermissionHandler {
         coroutineScope.launch {
             isSaving = true
-            val success = saveImageBytesToGallery(context, imageBytes)
+            val success = saveImageToGallery(context, mimeType, writeOriginal)
             isSaving = false
             saveResult = if (success) "Image saved!" else "Failed to save image"
             Toast.makeText(
@@ -99,17 +99,17 @@ fun LongPressImageMenu(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                LongPressImagePreview(
-                    imageBytes = imageBytes,
-                    onLoadingStateChange = { loading -> isImageLoading = loading },
-                    onImageLoadedStateChange = { loaded -> hasImageLoaded = loaded }
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = "Image preview",
+                    modifier = Modifier.fillMaxWidth().height(400.dp).clip(RoundedCornerShape(8.dp)),
+                    contentScale = ContentScale.Fit
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))
 
                 SaveImageButton(
                     isSaving = isSaving,
-                    isEnabled = hasImageLoaded && !isImageLoading,
                     onClick = { storagePermission.launch() }
                 )
 
@@ -119,50 +119,19 @@ fun LongPressImageMenu(
     }
 }
 
-@Composable
-private fun LongPressImagePreview(
-    imageBytes: ByteArray,
-    onLoadingStateChange: (Boolean) -> Unit,
-    onImageLoadedStateChange: (Boolean) -> Unit
-) {
-    val bitmap = remember(imageBytes) {
-        BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
-    }
-
-    if (bitmap == null) {
-        onLoadingStateChange(false)
-        onImageLoadedStateChange(false)
-        ImageLoadingErrorComposable(errorMessage = "Failed to load preview")
-        return
-    }
-
-    onLoadingStateChange(false)
-    onImageLoadedStateChange(true)
-    Image(
-        bitmap = bitmap.asImageBitmap(),
-        contentDescription = "Image preview",
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(400.dp)
-            .clip(RoundedCornerShape(8.dp)),
-        contentScale = ContentScale.Fit
-    )
-}
-
-private suspend fun saveImageBytesToGallery(
+private suspend fun saveImageToGallery(
     context: Context,
-    imageBytes: ByteArray,
+    type: String,
+    writeOriginal: suspend (OutputStream) -> Unit
 ): Boolean = withContext(Dispatchers.IO) {
     try {
-        val bitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
-            ?: return@withContext false
-
-        val filename = "mangly_${System.currentTimeMillis()}.png"
+        val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(type) ?: return@withContext false
+        val filename = "mangly_${System.currentTimeMillis()}.$extension"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val contentValues = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, filename)
-                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.MIME_TYPE, type)
                 put(
                     MediaStore.Images.Media.RELATIVE_PATH,
                     "${Environment.DIRECTORY_PICTURES}/Mangly"
@@ -175,13 +144,17 @@ private suspend fun saveImageBytesToGallery(
                 contentValues
             ) ?: return@withContext false
 
-            context.contentResolver.openOutputStream(uri)?.use { outputStream ->
-                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, outputStream)
+            try {
+                checkNotNull(context.contentResolver.openOutputStream(uri)).use {
+                    writeOriginal(it)
+                }
+                contentValues.clear()
+                contentValues.put(MediaStore.Images.Media.IS_PENDING, 0)
+                context.contentResolver.update(uri, contentValues, null, null)
+            } catch (error: Exception) {
+                context.contentResolver.delete(uri, null, null)
+                throw error
             }
-
-            contentValues.clear()
-            contentValues.put(MediaStore.Images.Media.IS_PENDING, 0)
-            context.contentResolver.update(uri, contentValues, null, null)
         } else {
             val picturesDir = Environment.getExternalStoragePublicDirectory(
                 Environment.DIRECTORY_PICTURES
@@ -190,13 +163,16 @@ private suspend fun saveImageBytesToGallery(
             if (!manglyDir.exists()) manglyDir.mkdirs()
 
             val file = File(manglyDir, filename)
-            FileOutputStream(file).use { outputStream ->
-                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, outputStream)
+            try {
+                file.outputStream().use { writeOriginal(it) }
+            } catch (error: Exception) {
+                file.delete()
+                throw error
             }
 
             val contentValues = ContentValues().apply {
                 put(MediaStore.Images.Media.DATA, file.absolutePath)
-                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.MIME_TYPE, type)
             }
             context.contentResolver.insert(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
@@ -205,6 +181,8 @@ private suspend fun saveImageBytesToGallery(
         }
 
         true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (e: Exception) {
         e.printStackTrace()
         false
@@ -236,13 +214,12 @@ private fun LongPressImageMenuHeader(onDismiss: () -> Unit) {
 @Composable
 private fun SaveImageButton(
     isSaving: Boolean,
-    isEnabled: Boolean,
     onClick: () -> Unit
 ) {
     Button(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-        enabled = isEnabled && !isSaving
+        enabled = !isSaving
     ) {
         if (isSaving) {
             CircularProgressIndicator(
@@ -272,4 +249,3 @@ private fun SaveResultText(saveResult: String?) {
         )
     }
 }
-

@@ -1,171 +1,57 @@
 package com.eren76.mangly.composables.screens.readviewer.webtoon
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.dp
+import com.eren76.mangly.composables.screens.readviewer.ImageViewport
+import com.eren76.mangly.composables.screens.readviewer.ReaderImage
+import com.eren76.mangly.composables.screens.readviewer.ReaderImageLoader
 import com.eren76.mangly.composables.screens.readviewer.ReaderPage
-import com.eren76.mangly.composables.screens.readviewer.ReaderPageState
 import com.eren76.mangly.composables.shared.image.ImageLoadingComposable
 import com.eren76.mangly.composables.shared.image.ImageLoadingErrorComposable
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-
-private const val MAX_TEXTURE_SIZE = 4096
-
-object ImageHeightCache {
-    private val heightCache = HashMap<String, Dp>()
-
-    fun getHeight(imageUrl: String): Dp? = heightCache[imageUrl]
-
-    fun setHeight(imageUrl: String, height: Dp) {
-        heightCache[imageUrl] = height
-    }
-
-    fun clear() {
-        heightCache.clear()
-    }
-}
 
 @Composable
-fun WebtoonImage(
+internal fun WebtoonImage(
+    loader: ReaderImageLoader,
     page: ReaderPage,
-    index: Int,
-    totalImages: Int,
+    listState: LazyListState,
+    zoomState: WebtoonZoomState,
     onRetry: () -> Unit
 ) {
-    val density = LocalDensity.current
-    val cachedHeight = remember(page.url) { ImageHeightCache.getHeight(page.url) }
-
-    val tiles: List<ImageBitmap>? by produceState<List<ImageBitmap>?>(
-        initialValue = null,
-        key1 = page.state,
-    ) {
-        value = when (val state = page.state) {
-            is ReaderPageState.Success -> withContext(Dispatchers.Default) {
-                runCatching {
-
-                    val opts = BitmapFactory.Options().apply {
-                        inPreferredConfig = Bitmap.Config.ARGB_8888
-                        inScaled = false
-                    }
-
-                    val src: Bitmap =
-                        BitmapFactory.decodeByteArray(state.bytes, 0, state.bytes.size, opts)
-                            ?: return@runCatching null
-
-                    if (src.height <= MAX_TEXTURE_SIZE && src.width <= MAX_TEXTURE_SIZE) {
-                        listOf(src.asImageBitmap())
-                    } else {
-                        buildList {
-                            var y = 0
-                            while (y < src.height) {
-                                val tileH = minOf(MAX_TEXTURE_SIZE, src.height - y)
-                                var x = 0
-                                while (x < src.width) {
-                                    val tileW = minOf(MAX_TEXTURE_SIZE, src.width - x)
-                                    val tile =
-                                        Bitmap.createBitmap(src, x, y, tileW, tileH)
-                                    add(tile.asImageBitmap())
-                                    x += tileW
-                                }
-                                y += tileH
-                            }
-                            src.recycle()
-                        }
-                    }
-                }.getOrNull()
-            }
-
-            else -> null
-        }
-    }
-
-    val modifier = if (cachedHeight != null) {
-        Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = cachedHeight)
-    } else {
-        Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 200.dp)
-    }
-
-    PageContent(
-        modifier = modifier
-            .onGloballyPositioned { coordinates ->
-                val heightDp = with(density) { coordinates.size.height.toDp() }
-                if (heightDp > 0.dp) {
-                    ImageHeightCache.setHeight(page.url, heightDp)
-                }
-            },
-        state = page.state,
-        tiles = tiles,
-        index = index,
-        minHeight = cachedHeight ?: 200.dp,
-        totalImages = totalImages,
-        onRetry = onRetry
-    )
-}
-
-@Composable
-private fun PageContent(
-    modifier: Modifier,
-    state: ReaderPageState,
-    tiles: List<ImageBitmap>?,
-    index: Int,
-    minHeight: Dp,
-    totalImages: Int,
-    onRetry: () -> Unit
-) {
-    when (state) {
-        is ReaderPageState.Loading -> {
-            ImageLoadingComposable(index = index, minHeight = minHeight)
-        }
-
-        is ReaderPageState.Error -> {
-            ImageLoadingErrorComposable(index = index, onRetry = onRetry)
-        }
-
-        is ReaderPageState.Success -> {
-            when {
-                tiles == null -> ImageLoadingComposable(index = index, minHeight = minHeight)
-
-                tiles.isEmpty() -> ImageLoadingErrorComposable(index = index, onRetry = onRetry)
-
-                // Single tile – common case, same as before.
-                tiles.size == 1 -> Image(
-                    bitmap = tiles[0],
-                    contentDescription = "Page ${index + 1} of $totalImages",
-                    modifier = modifier,
-                    contentScale = ContentScale.FillWidth,
-                )
-
-                else -> Column(modifier = modifier) {
-                    tiles.forEachIndexed { tileIndex, tile ->
-                        Image(
-                            bitmap = tile,
-                            contentDescription = if (tileIndex == 0) "Page ${index + 1} of $totalImages" else null,
-                            modifier = Modifier.fillMaxWidth(),
-                            contentScale = ContentScale.FillWidth,
-                        )
-                    }
-                }
+    val bitmap = page.bitmap
+    if (bitmap == null) {
+        val ratio = page.info?.aspectRatio
+        val modifier = Modifier.fillMaxWidth()
+        Box(
+            modifier = if (ratio == null) modifier else modifier.aspectRatio(ratio),
+            propagateMinConstraints = true
+        ) {
+            if (page.failed) {
+                ImageLoadingErrorComposable(index = page.index, onRetry = onRetry)
+            } else {
+                ImageLoadingComposable(index = page.index, minHeight = 200.dp)
             }
         }
+        return
+    }
+
+    ReaderImage(loader, page, bitmap, Modifier.fillMaxWidth()) {
+        val layout = listState.layoutInfo
+        val item = layout.visibleItemsInfo.firstOrNull { it.key == page.index }
+            ?: return@ReaderImage ImageViewport(Rect.Zero, 1f)
+        val width = layout.viewportSize.width.toFloat()
+        val topLeft = zoomState.viewportToContent(Offset.Zero)
+        val bottomRight = zoomState.viewportToContent(Offset(width, layout.viewportSize.height.toFloat()))
+        val clip = Rect(
+            topLeft.x / width, (topLeft.y - item.offset) / item.size,
+            bottomRight.x / width, (bottomRight.y - item.offset) / item.size
+        )
+        ImageViewport(clip, zoomState.scale)
     }
 }

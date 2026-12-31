@@ -6,7 +6,9 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntSize
+import com.eren76.mangly.composables.screens.readviewer.ImageViewport
 import com.eren76.mangly.composables.shared.read.ZoomAnimator
 import com.eren76.mangly.composables.shared.read.ZoomTransform
 import kotlin.math.min
@@ -24,8 +26,8 @@ internal class PagedZoomState {
     var offset by mutableStateOf(Offset.Zero)
         private set
 
-    private var viewportSize = IntSize.Zero
-    private var imageSize = IntSize.Zero
+    private var viewportSize by mutableStateOf(IntSize.Zero)
+    private var imageSize by mutableStateOf(IntSize.Zero)
     private val zoomAnimator = ZoomAnimator()
 
     val isZoomed: Boolean
@@ -48,6 +50,18 @@ internal class PagedZoomState {
         zoomAnimator.cancel()
         imageSize = size
         offset = offset.coerceToBounds(scale)
+    }
+
+    fun imageViewport(): ImageViewport {
+        if (imageSize == IntSize.Zero || viewportSize == IntSize.Zero) return ImageViewport(Rect.Zero, 1f)
+        val width = viewportSize.width.toFloat()
+        val height = viewportSize.height.toFloat()
+        val fit = min(width / imageSize.width, height / imageSize.height) * scale
+        val imageWidth = imageSize.width * fit
+        val imageHeight = imageSize.height * fit
+        val left = 0.5f - (width / 2 + offset.x) / imageWidth
+        val top = 0.5f - (height / 2 + offset.y) / imageHeight
+        return ImageViewport(Rect(left, top, left + width / imageWidth, top + height / imageHeight), scale)
     }
 
     fun applyTransform(
