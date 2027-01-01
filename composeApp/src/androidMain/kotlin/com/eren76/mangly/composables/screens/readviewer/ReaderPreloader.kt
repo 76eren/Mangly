@@ -22,20 +22,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
-internal class ReaderPage(val index: Int) {
-    var info by mutableStateOf<ImageInfo?>(null)
-    var bitmap by mutableStateOf<ImageBitmap?>(null)
-    var failed by mutableStateOf(false)
-    var visible by mutableStateOf(false)
-}
 
-internal data class PreloadPolicy(
-    val ahead: Int,
-    val maxAhead: Int,
-    val behind: Int,
-    val decodeAhead: Int
-)
-
+/** Creates the chapter's scheduler. The reader starts work by calling [ReaderPreloader.preloadAround]. */
 @Composable
 internal fun rememberReaderPreloader(loader: ReaderImageLoader, policy: PreloadPolicy): ReaderPreloader {
     val scope = rememberCoroutineScope()
@@ -60,33 +48,6 @@ internal fun rememberReaderPreloader(loader: ReaderImageLoader, policy: PreloadP
         onDispose { app.unregisterComponentCallbacks(listener) }
     }
     return preloader
-}
-
-private const val MAX_FETCHES = 5
-private const val MAX_RETRIES = 2
-private const val MIB = 1024L * 1024
-
-// Aim for two seconds of reading plus two fetches. Ignore jumps and quick cache hits.
-internal class ReadAhead(private val policy: PreloadPolicy) {
-    private var pageMillis = 1500L
-    private var fetchMillis = 500L
-    private var fileBytes = 0L
-
-    fun onTurn(millis: Long) {
-        pageMillis = millis.coerceIn(100, 5000)
-    }
-
-    fun onFetch(millis: Long, bytes: Long) {
-        if (millis >= 50) fetchMillis = (fetchMillis * 3 + millis) / 4
-        fileBytes = if (fileBytes == 0L) bytes else (fileBytes * 3 + bytes) / 4
-    }
-
-    val distance: Int
-        get() {
-            val lead = ceil((2000.0 + fetchMillis * 2) / pageMillis).toInt()
-            val bySize = (32 * MIB / fileBytes.coerceAtLeast(1)).toInt().coerceAtLeast(2)
-            return minOf(maxOf(policy.ahead, lead), policy.maxAhead, bySize)
-        }
 }
 
 /** Main-scope scheduler. Readers choose the window, the loader owns disk I/O and decoding. */
@@ -115,37 +76,44 @@ internal class ReaderPreloader(
     private var concurrency = 1
     private var trimmed = false
 
-    fun trimMemory() {
-        trimmed = true
-        cancelDistantDecode(visible)
-        schedule()
+    /** Entry point for the initial viewport and every subsequent change of visible pages. */
+    fun preloadAround(visiblePages: IntRange) {
+        if (visiblePages.isEmpty() || visiblePages == visible) return
+
+        updateReadingPace(visiblePages.first)
+        markVisiblePages(visiblePages)
+        rebuildPreloadWindow()
+        schedulePageLoads()
     }
 
-    fun show(range: IntRange) {
-        if (range == visible || range.isEmpty()) return
+    private fun updateReadingPace(first: Int) {
+        if (!visible.isEmpty() && first == visible.first) return
         val now = System.nanoTime()
-        val first = range.first
-        if (visible.isEmpty() || first != visible.first) {
-            if (!visible.isEmpty()) {
-                direction = if (first > visible.first) 1 else -1
-                if (first - visible.first == direction) lead.onTurn((now - lastTurn) / 1_000_000)
-            }
-            lastTurn = now
+        if (!visible.isEmpty()) {
+            direction = if (first > visible.first) 1 else -1
+            if (first - visible.first == direction) lead.onTurn((now - lastTurn) / 1_000_000)
         }
-        if (first !in order && pages[first].info == null) concurrency = 1
+        lastTurn = now
+    }
+
+    private fun markVisiblePages(range: IntRange) {
+        if (range.first !in order && pages[range.first].info == null) concurrency = 1
         trimmed = false
         for (index in visible) if (index !in range) pages[index].visible = false
         for (index in range) pages[index].visible = true
         visible = range
-        updateWindow()
-        schedule()
     }
 
-    private fun updateWindow() {
+    private fun rebuildPreloadWindow() {
+        val previous = order
+        order = pagesInPriorityOrder()
+        releaseDistantPages(previous)
+    }
+
+    private fun pagesInPriorityOrder(): List<Int> {
         val front = if (direction > 0) visible.last else visible.first
         val back = if (direction > 0) visible.first else visible.last
-        val previous = order
-        order = buildList {
+        return buildList {
             addAll(visible)
             val ahead = if (local) policy.decodeAhead else lead.distance
             for (step in 1..maxOf(ahead, policy.behind * 2)) {
@@ -157,6 +125,9 @@ internal class ReaderPreloader(
                 }
             }
         }
+    }
+
+    private fun releaseDistantPages(previous: List<Int>) {
         cancelDistantDecode(order)
         for (index in previous) {
             if (index !in order) {
@@ -179,6 +150,12 @@ internal class ReaderPreloader(
 
     private fun near(index: Int) = index in (visible.first - 2)..(visible.last + 2)
 
+    fun trimMemory() {
+        trimmed = true
+        cancelDistantDecode(visible)
+        schedulePageLoads()
+    }
+
     fun retry(index: Int) {
         if (!pages[index].failed) return
         waiting.remove(index)?.cancel()
@@ -189,10 +166,11 @@ internal class ReaderPreloader(
     private fun retryFresh(index: Int) {
         refresh.add(index)
         pages[index].failed = false
-        schedule()
+        schedulePageLoads()
     }
 
-    private fun schedule() {
+    // Called again after each fetch or decode to fill available slots in priority order.
+    private fun schedulePageLoads() {
         var remaining = if (trimmed) 0L else budget
         val decodeRange = (visible.first - policy.decodeAhead)..(visible.last + policy.decodeAhead)
         for (index in order) {
@@ -204,7 +182,7 @@ internal class ReaderPreloader(
 
             val info = page.info
             if (info == null || index in refresh) {
-                request(page)
+                fetchPageInfo(page)
                 continue
             }
 
@@ -226,7 +204,7 @@ internal class ReaderPreloader(
         }
     }
 
-    private fun request(page: ReaderPage) {
+    private fun fetchPageInfo(page: ReaderPage) {
         val index = page.index
         if (index in fetching) return
         if (page.visible && fetching.size >= concurrency) {
@@ -244,7 +222,7 @@ internal class ReaderPreloader(
                 refresh.remove(index)
                 val oldDistance = lead.distance
                 lead.onFetch((System.nanoTime() - start) / 1_000_000, info.fileBytes)
-                if (!local && lead.distance != oldDistance) updateWindow()
+                if (!local && lead.distance != oldDistance) rebuildPreloadWindow()
             } catch (error: Exception) {
                 ensureActive()
                 fail(page, error)
@@ -252,7 +230,7 @@ internal class ReaderPreloader(
             fetching.remove(index)
             // Give the selected page the first request, then grow parallelism as pages finish.
             concurrency = (concurrency + 1).coerceAtMost(MAX_FETCHES)
-            schedule()
+            schedulePageLoads()
         }
         fetching[index] = job
         job.start()
@@ -272,7 +250,7 @@ internal class ReaderPreloader(
                 if (page.index in order) fail(page, error)
             }
             decoding = null
-            schedule()
+            schedulePageLoads()
         }
         decoding = page.index to job
         job.start()
@@ -288,3 +266,45 @@ internal class ReaderPreloader(
         retries[page.index] = if (!local && transient) retries[page.index] + 1 else MAX_RETRIES + 1
     }
 }
+
+internal class ReaderPage(val index: Int) {
+    var info by mutableStateOf<ImageInfo?>(null)
+    var bitmap by mutableStateOf<ImageBitmap?>(null)
+    var failed by mutableStateOf(false)
+    var visible by mutableStateOf(false)
+}
+
+internal data class PreloadPolicy(
+    val ahead: Int,
+    val maxAhead: Int,
+    val behind: Int,
+    val decodeAhead: Int
+)
+
+private const val MAX_FETCHES = 5
+private const val MAX_RETRIES = 2
+private const val MIB = 1024L * 1024
+
+// Aim for two seconds of reading plus two fetches. Ignore jumps and quick cache hits.
+internal class ReadAhead(private val policy: PreloadPolicy) {
+    private var pageMillis = 1500L
+    private var fetchMillis = 500L
+    private var fileBytes = 0L
+
+    fun onTurn(millis: Long) {
+        pageMillis = millis.coerceIn(100, 5000)
+    }
+
+    fun onFetch(millis: Long, bytes: Long) {
+        if (millis >= 50) fetchMillis = (fetchMillis * 3 + millis) / 4
+        fileBytes = if (fileBytes == 0L) bytes else (fileBytes * 3 + bytes) / 4
+    }
+
+    val distance: Int
+        get() {
+            val lead = ceil((2000.0 + fetchMillis * 2) / pageMillis).toInt()
+            val bySize = (32 * MIB / fileBytes.coerceAtLeast(1)).toInt().coerceAtLeast(2)
+            return minOf(maxOf(policy.ahead, lead), policy.maxAhead, bySize)
+        }
+}
+

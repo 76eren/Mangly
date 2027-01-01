@@ -122,8 +122,12 @@ internal class PagedReaderMode(
 
         LaunchedEffect(preloader) {
             pagerState.scrollToPage(0)
+
+            // The chapter navigation screen follows the last image.
             snapshotFlow { pagerState.currentPage.coerceAtMost(pages.lastIndex) }
-                .collect { preloader.show(it..it) }
+                .collect { currentPage ->
+                    preloader.preloadAround(currentPage..currentPage)
+                }
         }
 
         LaunchedEffect(pagerState.settledPage, zoomStates) {

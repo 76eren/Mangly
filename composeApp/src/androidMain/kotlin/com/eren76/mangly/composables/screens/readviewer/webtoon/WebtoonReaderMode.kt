@@ -89,7 +89,7 @@ internal object WebtoonReaderMode : ReaderMode {
             lazyListState.requestScrollToItem(pageIndex + HEADER_ITEM_COUNT)
         }
 
-        // Reset scroll position when images change (new chapter)
+        // Start at the chapter header, then preload around the visible image range.
         LaunchedEffect(preloader) {
             zoomState.reset()
             lazyListState.scrollToItem(0)
@@ -99,7 +99,9 @@ internal object WebtoonReaderMode : ReaderMode {
                 val last = items.lastOrNull()?.index ?: first
                 (first - HEADER_ITEM_COUNT).coerceIn(0, lastPageIndex)..
                     (last - HEADER_ITEM_COUNT).coerceIn(0, lastPageIndex)
-            }.collect(preloader::show)
+            }.collect { visiblePages ->
+                preloader.preloadAround(visiblePages)
+            }
         }
 
         fun showLongPressMenuAt(position: Offset) {
