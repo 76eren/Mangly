@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -25,35 +26,90 @@ import com.eren76.mangly.composables.shared.read.LongPressImageMenu
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 
-internal data class ImageInfo(
-    val width: Int,
-    val height: Int,
-    val mimeType: String,
-    val fileBytes: Long
+/** Both reading modes enter here. ImageInfo chooses the sample size from the original dimensions. */
+@Composable
+internal fun ReaderImage(
+    loader: ReaderImageLoader,
+    page: ReaderPage,
+    bitmap: ImageBitmap,
+    modifier: Modifier,
+    viewport: () -> ImageViewport
 ) {
-    val aspectRatio = width.toFloat() / height
+    val info = checkNotNull(page.info)
+    val description = "Page ${page.index + 1} of ${loader.size}"
+    val frame = modifier.aspectRatio(info.aspectRatio)
 
-    // Normal pages are decoded once at full resolution. Large pages get a small base
-    // image so scrolling never has to wait for every high-resolution region.
-    val sample: Int = run {
-        var factor = 1
-        if (maxOf(width, height) > 4096 || width.toLong() * height > 4_194_304) {
-            while (maxOf(width, height) > 2048L * factor) factor *= 2
-        }
-        factor
+    if (info.usesTiles) {
+        var width by remember { mutableIntStateOf(0) }
+        val tiles = rememberVisibleTiles(loader, page, info, bitmap, width, viewport)
+        RenderTiledBitmap(bitmap, tiles, info, description, frame.onSizeChanged { width = it.width })
+    } else {
+        RenderSingleBitmap(bitmap, description, frame)
     }
-    val bitmapBytes = ((width + sample - 1L) / sample) * ((height + sample - 1L) / sample) * 4
 }
 
-internal data class ImageRegion(
-    val left: Int, val top: Int, val right: Int, val bottom: Int, val sample: Int
-)
+@Composable
+private fun RenderSingleBitmap(bitmap: ImageBitmap, description: String, modifier: Modifier) {
+    Image(bitmap, description, modifier, contentScale = ContentScale.FillBounds)
+}
 
-// Coordinates are fractions of the original page. Both readers supply their own clip and zoom.
-internal data class ImageViewport(val bounds: Rect, val zoom: Float)
+/** The preview covers the entire page. Each ready tile replaces its part of the preview. */
+@Composable
+private fun RenderTiledBitmap(
+    preview: ImageBitmap,
+    tiles: List<ReaderTile>,
+    info: ImageInfo,
+    description: String,
+    modifier: Modifier
+) {
+    Canvas(
+        modifier.semantics { contentDescription = description }
+    ) {
+        drawImage(preview, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
+        for ((region, state) in tiles) {
+            val tile = state.value ?: continue
+            val left = (region.left * size.width / info.width).roundToInt()
+            val top = (region.top * size.height / info.height).roundToInt()
+            val right = (region.right * size.width / info.width).roundToInt()
+            val bottom = (region.bottom * size.height / info.height).roundToInt()
+            drawImage(tile, dstOffset = IntOffset(left, top), dstSize = IntSize(right - left, bottom - top))
+        }
+    }
+}
+
+@Composable
+private fun rememberVisibleTiles(
+    loader: ReaderImageLoader,
+    page: ReaderPage,
+    info: ImageInfo,
+    preview: ImageBitmap,
+    width: Int,
+    viewport: () -> ImageViewport
+): List<ReaderTile> {
+    val currentViewport by rememberUpdatedState(viewport)
+    val regions by remember(page, info, preview, width) {
+        derivedStateOf {
+            if (page.visible) info.regions(currentViewport(), width) else emptyList()
+        }
+    }
+    return regions.map { region ->
+        key(preview, region) {
+            val bitmap = produceState<ImageBitmap?>(null) {
+                try {
+                    value = loader.decode(page.index, info, region)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Some formats cannot be region-decoded. Keep the sampled image visible.
+                }
+            }
+            ReaderTile(region, bitmap)
+        }
+    }
+}
 
 internal fun ImageInfo.regions(viewport: ImageViewport, displayWidth: Int): List<ImageRegion> {
-    if (sample == 1 || displayWidth == 0) return emptyList()
+    if (!usesTiles || displayWidth == 0) return emptyList()
     val bounds = viewport.bounds
     val left = (bounds.left * width).toInt().coerceIn(0, width)
     val top = (bounds.top * height).toInt().coerceIn(0, height)
@@ -94,56 +150,33 @@ internal fun ReaderImageMenu(loader: ReaderImageLoader, page: ReaderPage, onDism
     )
 }
 
-@Composable
-internal fun ReaderImage(
-    loader: ReaderImageLoader,
-    page: ReaderPage,
-    bitmap: ImageBitmap,
-    modifier: Modifier,
-    viewport: () -> ImageViewport
+internal data class ImageInfo(
+    val width: Int,
+    val height: Int,
+    val mimeType: String,
+    val fileBytes: Long
 ) {
-    val info = checkNotNull(page.info)
-    val description = "Page ${page.index + 1} of ${loader.size}"
-    val frame = modifier.aspectRatio(info.aspectRatio)
-    if (info.sample == 1) {
-        Image(bitmap, description, frame, contentScale = ContentScale.FillBounds)
-        return
-    }
+    val aspectRatio = width.toFloat() / height
 
-    var width by remember { mutableIntStateOf(0) }
-    val currentViewport by rememberUpdatedState(viewport)
-    val regions by remember(info, bitmap) {
-        derivedStateOf {
-            if (page.visible) info.regions(currentViewport(), width) else emptyList()
+    // Normal pages are decoded once at full resolution. Large pages get a small base
+    // image so scrolling never has to wait for every high-resolution region.
+    val sample: Int = run {
+        var factor = 1
+        if (maxOf(width, height) > 4096 || width.toLong() * height > 4_194_304) {
+            while (maxOf(width, height) > 2048L * factor) factor *= 2
         }
+        factor
     }
-    val tiles = regions.map { region ->
-        key(bitmap, region) {
-            region to produceState<ImageBitmap?>(null) {
-                try {
-                    value = loader.decode(page.index, info, region)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    // Some formats cannot be region-decoded. Keep the sampled image visible.
-                }
-            }
-        }
-    }
-
-    Canvas(
-        frame
-            .onSizeChanged { width = it.width }
-            .semantics { contentDescription = description }
-    ) {
-        drawImage(bitmap, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
-        for ((region, state) in tiles) {
-            val tile = state.value ?: continue
-            val left = (region.left * size.width / info.width).roundToInt()
-            val top = (region.top * size.height / info.height).roundToInt()
-            val right = (region.right * size.width / info.width).roundToInt()
-            val bottom = (region.bottom * size.height / info.height).roundToInt()
-            drawImage(tile, dstOffset = IntOffset(left, top), dstSize = IntSize(right - left, bottom - top))
-        }
-    }
+    val usesTiles = sample > 1
+    val bitmapBytes = ((width + sample - 1L) / sample) * ((height + sample - 1L) / sample) * 4
 }
+
+internal data class ImageRegion(
+    val left: Int, val top: Int, val right: Int, val bottom: Int, val sample: Int
+)
+
+// Coordinates are fractions of the original page. Both readers supply their own clip and zoom.
+internal data class ImageViewport(val bounds: Rect, val zoom: Float)
+
+// Read bitmap state during drawing so a completed tile only invalidates the canvas.
+private data class ReaderTile(val region: ImageRegion, val bitmap: State<ImageBitmap?>)
