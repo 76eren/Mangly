@@ -62,8 +62,8 @@ android {
         applicationId = "com.eren76.mangly"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 20
-        versionName = "1.2.16"
+        versionCode = 21
+        versionName = "1.2.17"
     }
     packaging {
         resources {

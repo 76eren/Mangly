@@ -20,46 +20,46 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.eren76.mangly.Constants
+import com.eren76.mangly.composables.screens.readviewer.PreloadPolicy
+import com.eren76.mangly.composables.screens.readviewer.ReaderImageLoader
+import com.eren76.mangly.composables.screens.readviewer.ReaderImageMenu
 import com.eren76.mangly.composables.screens.readviewer.ReaderMode
 import com.eren76.mangly.composables.screens.readviewer.ReaderModePrefs
 import com.eren76.mangly.composables.screens.readviewer.ReaderPage
-import com.eren76.mangly.composables.screens.readviewer.ReaderPageState
-import com.eren76.mangly.composables.shared.read.LongPressImageMenu
+import com.eren76.mangly.composables.screens.readviewer.rememberReaderPreloader
 import com.eren76.mangly.composables.shared.read.ReadBottomControls
 import com.eren76.mangly.composables.shared.read.ReadTopControls
 import com.eren76.mangly.composables.shared.read.readerGestures
 import com.eren76.mangly.viewmodels.ChaptersListViewModel
-import com.eren76.manglyextension.plugins.Source
 import kotlinx.coroutines.launch
 
 private const val HEADER_ITEM_COUNT = 1
 
-object WebtoonReaderMode : ReaderMode {
+private val WEBTOON_PRELOAD = PreloadPolicy(ahead = 14, maxAhead = 40, behind = 5, decodeAhead = 8)
+
+internal object WebtoonReaderMode : ReaderMode {
     override val name: String = "Webtoon"
 
     @Composable
     override fun Content(
-        pages: List<ReaderPage>,
-        headers: List<Source.Header>,
+        loader: ReaderImageLoader,
         modifier: Modifier,
-        onRetryPage: (Int) -> Unit,
         onPreviousChapter: () -> Unit,
         onNextChapter: () -> Unit,
         chaptersListViewModel: ChaptersListViewModel
     ) {
         var showControls: Boolean by remember { mutableStateOf(false) }
-        var selectedLongPressImageBytes: ByteArray? by remember(pages) {
-            mutableStateOf<ByteArray?>(
-                null
-            )
-        }
-        val context: Context = LocalContext.current
+        var selectedPage by remember { mutableStateOf<ReaderPage?>(null) }
+        val preloader = rememberReaderPreloader(loader, WEBTOON_PRELOAD)
+        val pages = preloader.pages
+        val context = LocalContext.current
 
         val sharedPreferences: SharedPreferences = context.getSharedPreferences(
             Constants.READING_SETTING_KEY,
@@ -73,7 +73,6 @@ object WebtoonReaderMode : ReaderMode {
 
         val lazyListState = rememberLazyListState()
         val zoomState = remember { WebtoonZoomState() }
-
         val lastPageIndex = pages.lastIndex.coerceAtLeast(0)
         val currentPageIndex: Int by remember(lazyListState, lastPageIndex) {
             derivedStateOf {
@@ -90,11 +89,19 @@ object WebtoonReaderMode : ReaderMode {
             lazyListState.requestScrollToItem(pageIndex + HEADER_ITEM_COUNT)
         }
 
-        // Reset scroll position when images change (new chapter)
-        LaunchedEffect(pages) {
-            ImageHeightCache.clear()
+        // Start at the chapter header, then preload around the visible image range.
+        LaunchedEffect(preloader) {
             zoomState.reset()
             lazyListState.scrollToItem(0)
+            snapshotFlow {
+                val items = lazyListState.layoutInfo.visibleItemsInfo
+                val first = items.firstOrNull()?.index ?: 0
+                val last = items.lastOrNull()?.index ?: first
+                (first - HEADER_ITEM_COUNT).coerceIn(0, lastPageIndex)..
+                    (last - HEADER_ITEM_COUNT).coerceIn(0, lastPageIndex)
+            }.collect { visiblePages ->
+                preloader.preloadAround(visiblePages)
+            }
         }
 
         fun showLongPressMenuAt(position: Offset) {
@@ -112,10 +119,8 @@ object WebtoonReaderMode : ReaderMode {
                     contentPosition.y >= item.offset &&
                             contentPosition.y < item.offset + item.size
                 } ?: return
-            val page: ReaderPage = pages.getOrNull(pressedItem.index - 1) ?: return
-
-            selectedLongPressImageBytes =
-                (page.state as? ReaderPageState.Success)?.bytes
+            val page = pages.getOrNull(pressedItem.index - HEADER_ITEM_COUNT) ?: return
+            selectedPage = page.takeIf { it.bitmap != null }
             showControls = false
         }
 
@@ -126,7 +131,7 @@ object WebtoonReaderMode : ReaderMode {
                 .readerGestures(
                     onControlsTap = {
                         showControls = !showControls
-                        selectedLongPressImageBytes = null
+                        selectedPage = null
                     },
                     onDoubleTap = { position ->
                         coroutineScope.launch {
@@ -164,15 +169,14 @@ object WebtoonReaderMode : ReaderMode {
 
                     items(
                         count = pages.size,
-                        key = { index -> "image_$index" }
+                        key = { index -> index }
                     ) { index ->
-                        val page = pages[index]
-
                         WebtoonImage(
-                            page = page,
-                            index = index,
-                            totalImages = pages.size,
-                            onRetry = { onRetryPage(index) }
+                            loader = loader,
+                            page = pages[index],
+                            listState = lazyListState,
+                            zoomState = zoomState,
+                            onRetry = { preloader.retry(index) }
                         )
                     }
 
@@ -206,11 +210,8 @@ object WebtoonReaderMode : ReaderMode {
                 )
             }
 
-            selectedLongPressImageBytes?.let { bytes ->
-                LongPressImageMenu(
-                    imageBytes = bytes,
-                    onDismiss = { selectedLongPressImageBytes = null }
-                )
+            selectedPage?.let { page ->
+                ReaderImageMenu(loader, page) { selectedPage = null }
             }
         }
     }

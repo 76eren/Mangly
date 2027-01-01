@@ -19,14 +19,17 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 @Composable
 fun ReadTopControls(
@@ -124,8 +127,14 @@ private fun ReaderPageSlider(
     onPageSelected: (Int) -> Unit,
     onPagePreview: (Int) -> Unit
 ) {
-    var sliderPosition by remember(currentPage) {
-        mutableFloatStateOf(currentPage.toFloat())
+    var dragPosition by remember(totalPages) { mutableStateOf<Float?>(null) }
+    val preview = dragPosition?.roundToInt()
+    val previewPage by rememberUpdatedState(onPagePreview)
+    LaunchedEffect(preview) {
+        if (preview != null) {
+            delay(150)
+            previewPage(preview)
+        }
     }
 
     Row(
@@ -136,19 +145,12 @@ private fun ReaderPageSlider(
         PageSliderLabel(text = "1")
 
         Slider(
-            value = sliderPosition,
+            value = dragPosition ?: currentPage.toFloat(),
             enabled = enabled,
-            onValueChange = { newPosition ->
-                val previousPage = sliderPosition.roundToInt()
-                val previewPage = newPosition.roundToInt()
-
-                sliderPosition = newPosition
-                if (previewPage != previousPage) {
-                    onPagePreview(previewPage)
-                }
-            },
+            onValueChange = { dragPosition = it },
             onValueChangeFinished = {
-                onPageSelected(sliderPosition.roundToInt())
+                dragPosition?.let { onPageSelected(it.roundToInt()) }
+                dragPosition = null
             },
             valueRange = 0f..(totalPages - 1).toFloat(),
             steps = (totalPages - 2).coerceAtLeast(0),
